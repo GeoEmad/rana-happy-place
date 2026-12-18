@@ -170,46 +170,57 @@
     function renderNotes() {
       const el = $('note-list');
       if (!notes.length) { el.innerHTML = '<p class="text-xs text-[#8a7396]">Nothing sent yet.</p>'; return; }
-      el.innerHTML = notes.map((n, i) =>
-        '<div class="p-3 rounded-2xl bg-[#faf4fb]">' +
-        '<div class="flex items-start justify-between gap-3">' +
-        '<div class="flex-1"><div class="text-xs whitespace-pre-wrap" data-text="' + i + '">' + esc(n.text) + '</div>' +
-        '<div class="text-[10px] text-[#8a7396] mt-1">' + esc(n.when) +
-        (n.editedAt ? ' · <span class="text-[#b45309] font-bold">edited ' + esc(n.editedWhen) + '</span>' : '') +
-        '</div></div>' +
-        '<div class="flex flex-col gap-1 shrink-0">' +
-        '<button data-edit="' + i + '" class="text-[#7b3f6b] text-xs font-bold px-2">Edit</button>' +
-        '<button data-del="' + i + '" class="text-rose-400 text-xs font-bold px-2">Delete</button>' +
-        '</div></div>' +
-        '<div data-editor="' + i + '" class="hidden mt-2">' +
-        '<textarea data-area="' + i + '" rows="3" class="w-full px-3 py-2 rounded-xl bg-white border border-[#e6d6ee] text-xs outline-none focus:border-pink-400"></textarea>' +
-        '<div class="flex gap-2 mt-1"><button data-save="' + i + '" class="px-3 py-1.5 rounded-xl bg-pink-500 text-white text-[11px] font-bold">Save</button>' +
-        '<button data-cancel="' + i + '" class="px-3 py-1.5 rounded-xl bg-white border border-[#e6d6ee] text-[11px] font-bold">Cancel</button></div>' +
-        '</div></div>').join('');
+      el.innerHTML = notes.map((n) => {
+        const id = esc(n.id);
+        return '<div class="p-3 rounded-2xl bg-[#faf4fb]" data-row="' + id + '">' +
+          '<div class="flex items-start justify-between gap-3">' +
+          '<div class="flex-1"><div class="text-xs whitespace-pre-wrap">' + esc(n.text) + '</div>' +
+          '<div class="text-[10px] text-[#8a7396] mt-1">' + esc(n.when) +
+          (n.editedAt ? ' · <span class="text-[#b45309] font-bold">edited ' + esc(n.editedWhen) + '</span>' : '') +
+          '</div></div>' +
+          '<div class="flex flex-col gap-1 shrink-0">' +
+          '<button data-edit="' + id + '" class="text-[#7b3f6b] text-xs font-bold px-2">Edit</button>' +
+          '<button data-del="' + id + '" class="text-rose-400 text-xs font-bold px-2">Delete</button>' +
+          '</div></div>' +
+          '<div data-editor="' + id + '" class="hidden mt-2">' +
+          '<textarea data-area="' + id + '" rows="3" class="w-full px-3 py-2 rounded-xl bg-white border border-[#e6d6ee] text-xs outline-none focus:border-pink-400"></textarea>' +
+          '<div class="flex gap-2 mt-1"><button data-save="' + id + '" class="px-3 py-1.5 rounded-xl bg-pink-500 text-white text-[11px] font-bold">Save</button>' +
+          '<button data-cancel="' + id + '" class="px-3 py-1.5 rounded-xl bg-white border border-[#e6d6ee] text-[11px] font-bold">Cancel</button></div>' +
+          '</div></div>';
+      }).join('');
+
+      const byId = (id) => notes.filter((n) => n.id === id)[0];
 
       el.querySelectorAll('button[data-edit]').forEach((b) => {
         b.onclick = () => {
-          const i = Number(b.dataset.edit);
-          const box = el.querySelector('[data-editor="' + i + '"]');
-          const area = el.querySelector('[data-area="' + i + '"]');
-          area.value = notes[i].text;
+          const id = b.dataset.edit;
+          const n = byId(id);
+          const box = el.querySelector('[data-editor="' + id + '"]');
+          const area = el.querySelector('[data-area="' + id + '"]');
+          if (!n || !box || !area) return;
+          area.value = n.text;
           box.classList.remove('hidden');
           area.focus();
         };
       });
       el.querySelectorAll('button[data-cancel]').forEach((b) => {
-        b.onclick = () => el.querySelector('[data-editor="' + b.dataset.cancel + '"]').classList.add('hidden');
+        b.onclick = () => {
+          const box = el.querySelector('[data-editor="' + b.dataset.cancel + '"]');
+          if (box) box.classList.add('hidden');
+        };
       });
       el.querySelectorAll('button[data-save]').forEach((b) => {
         b.onclick = async () => {
-          const i = Number(b.dataset.save);
-          const n = notes[i];
-          const area = el.querySelector('[data-area="' + i + '"]');
-          const text = (area.value || '').trim();
-          if (!n || !text || text === n.text) { el.querySelector('[data-editor="' + i + '"]').classList.add('hidden'); return; }
+          const id = b.dataset.save;
+          const n = byId(id);
+          const area = el.querySelector('[data-area="' + id + '"]');
+          const box = el.querySelector('[data-editor="' + id + '"]');
+          const text = ((area && area.value) || '').trim();
+          if (!n) return;
+          if (!text || text === n.text) { if (box) box.classList.add('hidden'); return; }
           b.disabled = true; b.textContent = 'Saving…';
           try {
-            await api.updateDoc(api.doc(db, 'notes', n.id), { text: text, editedAt: Date.now() });
+            await api.updateDoc(api.doc(db, 'notes', id), { text: text, editedAt: Date.now() });
             $('note-msg').textContent = 'Edited.';
             notes = await listNotes();
             renderNotes();
@@ -221,11 +232,11 @@
       });
       el.querySelectorAll('button[data-del]').forEach((b) => {
         b.onclick = async () => {
-          const n = notes[Number(b.dataset.del)];
-          if (!n) return;
+          const id = b.dataset.del;
+          if (!byId(id)) return;
           b.disabled = true;
           try {
-            await api.deleteDoc(api.doc(db, 'notes', n.id));
+            await api.deleteDoc(api.doc(db, 'notes', id));
             notes = await listNotes();
             renderNotes();
           } catch (err) { b.disabled = false; $('note-msg').textContent = 'Delete failed: ' + err.message; }
