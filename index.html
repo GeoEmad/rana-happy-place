@@ -2977,9 +2977,22 @@
 
       // LOVE & SUPPORT CORNER
       let hugIdx = 0;
+      let lovePoll = null;
       function openLoveModal() {
         document.getElementById('modal-love').classList.remove('hidden');
         renderLoveContent();
+        if (window.NOTES) {
+          window.NOTES.refresh().then(() => renderLoveContent());
+          if (lovePoll) clearInterval(lovePoll);
+          lovePoll = setInterval(() => {
+            if (document.getElementById('modal-love').classList.contains('hidden')) { clearInterval(lovePoll); lovePoll = null; return; }
+            window.NOTES.refresh().then(() => renderLoveContent());
+          }, 12000);
+        }
+      }
+      function closeLoveModal() {
+        document.getElementById('modal-love').classList.add('hidden');
+        if (lovePoll) { clearInterval(lovePoll); lovePoll = null; }
       }
       function renderLoveContent() {
         const hugs = tr('hugMessages');
@@ -2995,6 +3008,12 @@
           <!-- Warm Notes from George -->
           <div class="space-y-2.5">
             <h3 class="text-sm font-extrabold text-plumText dark:text-pink-200">${esc(tr('georgeTitle'))}</h3>
+            ${((window.NOTES && window.NOTES.items) || []).map(n => `
+              <div class="p-4 rounded-2xl bg-white/85 dark:bg-twilightBg border border-pink-100 dark:border-twilightBorder">
+                <p class="text-sm leading-relaxed text-plumText dark:text-purple-100">${esc(n.text)}</p>
+                <p class="text-[10px] text-plumMuted dark:text-purple-300 mt-1">${esc(n.when)}</p>
+              </div>
+            `).join('')}
             ${state.georgeNotes.map(n => `
               <div class="p-4 rounded-2xl bg-white/85 dark:bg-twilightBg border border-pink-100 dark:border-twilightBorder flex items-start justify-between gap-2">
                 <p class="text-sm leading-relaxed text-plumText dark:text-purple-100">${esc(n.custom || (state.lang === 'ar' ? n.ar : n.en))}</p>
@@ -3002,13 +3021,13 @@
               </div>
             `).join('')}
 
-            <form id="george-form" class="pt-2 space-y-2">
+            ${(window.NOTES && window.NOTES.isAdmin) ? `<form id="george-form" class="pt-2 space-y-2">
               <label class="block text-xs font-bold text-plumMuted dark:text-purple-300">${esc(tr('georgeCustomize'))}</label>
               <div class="flex gap-2">
                 <input id="george-input" type="text" required placeholder="${esc(tr('georgePh'))}" class="flex-1 px-3 py-2 rounded-xl bg-white dark:bg-twilightBg border border-pink-200 dark:border-twilightBorder text-xs focus:outline-none focus:ring-2 focus:ring-pink-300" />
                 <button type="submit" class="tap-btn px-4 py-2 rounded-xl bg-pink-500 text-white text-xs font-extrabold shrink-0">${esc(tr('georgeAdd'))}</button>
               </div>
-            </form>
+            </form>` : ''}
           </div>
 
           <!-- Whole Circle of Support -->
@@ -3024,13 +3043,22 @@
           gentleConfetti();
           playPopSfx(560);
         });
-        document.getElementById('george-form').addEventListener('submit', e => {
+        const georgeForm = document.getElementById('george-form');
+        if (georgeForm) georgeForm.addEventListener('submit', async (e) => {
           e.preventDefault();
-          const v = document.getElementById('george-input').value.trim();
-          if (!v) return;
-          state.georgeNotes.push({ id: 'g_' + Date.now(), custom: v });
-          saveState();
-          renderLoveContent();
+          const input = document.getElementById('george-input');
+          const v = (input.value || '').trim();
+          if (!v || !window.NOTES) return;
+          input.value = '';
+          try {
+            await window.NOTES.send(v);
+            await window.NOTES.refresh();
+            renderLoveContent();
+            if (typeof showToast === 'function') showToast(state.lang === 'ar' ? 'وصلت الرسالة 💗' : 'Note sent 💗');
+          } catch (err) {
+            input.value = v;
+            if (typeof showToast === 'function') showToast(state.lang === 'ar' ? 'مش قادرة أبعتها دلوقتي' : 'Could not send that note');
+          }
         });
         box.querySelectorAll('[data-del-george]').forEach(b => {
           b.addEventListener('click', () => {
@@ -3040,7 +3068,7 @@
           });
         });
       }
-      document.getElementById('btn-close-love').addEventListener('click', () => document.getElementById('modal-love').classList.add('hidden'));
+      document.getElementById('btn-close-love').addEventListener('click', closeLoveModal);
 
       // SLEEPY CLOUD MODAL
       function openSleepyModal() {
@@ -3566,6 +3594,8 @@ HP.refresh = async function () {
     try {
       if (!HP._auth.currentUser) await authMod.signInAnonymously(HP._auth);
       if (HP._auth.currentUser) await bootstrap(HP._auth.currentUser);
+      if (HP._auth.currentUser) NOTES.isAdmin = HP._auth.currentUser.uid === ADMIN_UID;
+      await NOTES.refresh();
     } catch (err) {
       if (err && err.code === 'auth/operation-not-allowed') {
         HP.guestLocalOnly = true;
@@ -3574,6 +3604,40 @@ HP.refresh = async function () {
         console.warn('[happy-place] sign-in failed', err && err.code);
       }
     }
+
+    /* ---- shared one-way notes: George writes, everyone signed in reads ---- */
+    const ADMIN_UID = 'Y3noPrZ1b4VdBHfmJJd7vIXxHJC3';
+    const NOTES = window.NOTES = {
+      items: [], isAdmin: false,
+      refresh: async function () {
+        const user = HP._auth && HP._auth.currentUser;
+        if (!user) return;
+        NOTES.isAdmin = user.uid === ADMIN_UID;
+        try {
+          const token = await user.getIdToken();
+          const res = await fetch('https://firestore.googleapis.com/v1/projects/' + firebaseConfig.projectId +
+            '/databases/(default)/documents/notes?pageSize=200', { headers: { Authorization: 'Bearer ' + token } });
+          if (!res.ok) return;
+          const json = await res.json();
+          NOTES.items = (json.documents || []).map((d) => {
+            const f = decodeFields(d.fields);
+            const ts = Number(f.createdAt) || 0;
+            return { id: (d.name || '').split('/').pop(), text: f.text || '', createdAt: ts, when: ts ? new Date(ts).toLocaleString() : '' };
+          }).sort((a, b) => b.createdAt - a.createdAt);
+        } catch (e) { console.warn('[happy-place] notes refresh failed', e); }
+      },
+      send: async function (text) {
+        const user = HP._auth && HP._auth.currentUser;
+        if (!user || user.uid !== ADMIN_UID) throw new Error('not allowed');
+        const id = 'n_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7);
+        await HP._api.setDoc(HP._api.doc(HP._db, 'notes', id), { text: String(text), createdAt: Date.now(), author: 'George' });
+      },
+      remove: async function (id) {
+        const user = HP._auth && HP._auth.currentUser;
+        if (!user || user.uid !== ADMIN_UID) throw new Error('not allowed');
+        await HP._api.deleteDoc(HP._api.doc(HP._db, 'notes', id));
+      }
+    };
 
     window.addEventListener('focus', () => HP.refresh());
     document.addEventListener('visibilitychange', () => { if (!document.hidden) HP.refresh(); });
