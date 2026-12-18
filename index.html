@@ -3011,7 +3011,7 @@
             ${((window.NOTES && window.NOTES.items) || []).map(n => `
               <div class="p-4 rounded-2xl bg-white/85 dark:bg-twilightBg border border-pink-100 dark:border-twilightBorder">
                 <p class="text-sm leading-relaxed text-plumText dark:text-purple-100">${esc(n.text)}</p>
-                <p class="text-[10px] text-plumMuted dark:text-purple-300 mt-1">${esc(n.when)}</p>
+                <p class="text-[10px] text-plumMuted dark:text-purple-300 mt-1">${esc(n.when)}${n.editedAt ? ` · <span class="text-amber-600 dark:text-amber-400 font-bold">${state.lang === 'ar' ? 'اتعدلت' : 'edited'} ${esc(n.editedWhen)}</span>` : ''}</p>
               </div>
             `).join('')}
             ${state.georgeNotes.map(n => `
@@ -3622,7 +3622,10 @@ HP.refresh = async function () {
           NOTES.items = (json.documents || []).map((d) => {
             const f = decodeFields(d.fields);
             const ts = Number(f.createdAt) || 0;
-            return { id: (d.name || '').split('/').pop(), text: f.text || '', createdAt: ts, when: ts ? new Date(ts).toLocaleString() : '' };
+            const ed = Number(f.editedAt) || 0;
+            return { id: (d.name || '').split('/').pop(), text: f.text || '', createdAt: ts,
+                     when: ts ? new Date(ts).toLocaleString() : '',
+                     editedAt: ed, editedWhen: ed ? new Date(ed).toLocaleString() : '' };
           }).sort((a, b) => b.createdAt - a.createdAt);
         } catch (e) { console.warn('[happy-place] notes refresh failed', e); }
       },
