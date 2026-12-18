@@ -1,0 +1,286 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Rana's Little Happy Place — Owner view</title>
+<script src="https://cdn.tailwindcss.com/3.4.17"></script>
+<style>
+  body { font-family: ui-rounded, "Segoe UI", system-ui, -apple-system, sans-serif; }
+  .card { border-radius: 1.5rem; }
+  ::-webkit-scrollbar { width: 8px; height: 8px; }
+  ::-webkit-scrollbar-thumb { background: #d9c2e6; border-radius: 8px; }
+</style>
+</head>
+<body class="bg-[#fbf5fb] text-[#3f2b4d] min-h-screen">
+
+  <!-- LOGIN -->
+  <div id="login-screen" class="min-h-screen flex items-center justify-center p-4">
+    <div class="card bg-white shadow-xl w-full max-w-sm p-7">
+      <div class="text-3xl mb-2">🌷</div>
+      <h1 class="text-xl font-extrabold text-[#7b3f6b]">Owner view</h1>
+      <p class="text-xs text-[#8a7396] mt-1 mb-6">Rana's Little Happy Place. Sign in with the owner account.</p>
+      <form id="login-form" class="space-y-3">
+        <div>
+          <label class="block text-[11px] font-bold text-[#8a7396] mb-1">Email</label>
+          <input id="email" type="email" required autocomplete="username"
+                 class="w-full px-3.5 py-2.5 rounded-2xl bg-[#faf4fb] border border-[#e6d6ee] text-sm outline-none focus:border-pink-400" />
+        </div>
+        <div>
+          <label class="block text-[11px] font-bold text-[#8a7396] mb-1">Password</label>
+          <input id="password" type="password" required autocomplete="current-password"
+                 class="w-full px-3.5 py-2.5 rounded-2xl bg-[#faf4fb] border border-[#e6d6ee] text-sm outline-none focus:border-pink-400" />
+        </div>
+        <button id="login-btn" type="submit"
+                class="w-full py-2.5 rounded-2xl bg-pink-500 hover:bg-pink-600 text-white text-sm font-bold transition">
+          Sign in
+        </button>
+      </form>
+      <p id="login-msg" class="text-xs mt-3 text-rose-500 hidden"></p>
+    </div>
+  </div>
+
+  <!-- DASHBOARD -->
+  <div id="app" class="hidden max-w-6xl mx-auto p-4 pb-16">
+    <header class="flex items-center justify-between gap-3 py-4">
+      <div>
+        <h1 class="text-lg font-extrabold text-[#7b3f6b]">Rana's Little Happy Place</h1>
+        <p class="text-[11px] text-[#8a7396]">Owner view · <span id="who"></span></p>
+      </div>
+      <div class="flex items-center gap-2">
+        <button id="refresh-btn" class="px-3 py-2 rounded-2xl bg-white border border-[#e6d6ee] text-xs font-bold">Refresh</button>
+        <button id="signout-btn" class="px-3 py-2 rounded-2xl bg-white border border-[#e6d6ee] text-xs font-bold">Sign out</button>
+      </div>
+    </header>
+
+    <div class="grid gap-4 lg:grid-cols-[280px_1fr]">
+      <aside class="card bg-white p-3 shadow-sm">
+        <div class="text-[11px] font-bold text-[#8a7396] px-2 py-1">Accounts</div>
+        <div id="account-list" class="space-y-1 max-h-[60vh] overflow-y-auto"></div>
+      </aside>
+      <main id="detail" class="card bg-white p-5 shadow-sm min-h-[300px]">
+        <p class="text-sm text-[#8a7396]">Pick an account.</p>
+      </main>
+    </div>
+  </div>
+
+  <script type="module">
+    const firebaseConfig = {
+      apiKey: "AIzaSyA5VLxC30rAfmM6NNl2SY7raCcD6lfK0TI",
+      authDomain: "codeverse-1da23.firebaseapp.com",
+      projectId: "codeverse-1da23",
+      storageBucket: "codeverse-1da23.firebasestorage.app",
+      messagingSenderId: "1029512908993",
+      appId: "1:1029512908993:web:efc72fd14819ebde75c440"
+    };
+    const SDK_BASE = 'https://www.gstatic.com/firebasejs/13.5.1/';
+    const ADMIN_UID = 'Y3noPrZ1b4VdBHfmJJd7vIXxHJC3';   // the only account allowed in here
+
+    const $ = (id) => document.getElementById(id);
+    const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+    function decodeValue(v) {
+      if (!v || typeof v !== 'object') return v;
+      if ('nullValue' in v) return null;
+      if ('booleanValue' in v) return v.booleanValue;
+      if ('integerValue' in v) return Number(v.integerValue);
+      if ('doubleValue' in v) return v.doubleValue;
+      if ('stringValue' in v) return v.stringValue;
+      if ('timestampValue' in v) return v.timestampValue;
+      if ('arrayValue' in v) return ((v.arrayValue && v.arrayValue.values) || []).map(decodeValue);
+      if ('mapValue' in v) return decodeFields((v.mapValue && v.mapValue.fields) || {});
+      return null;
+    }
+    function decodeFields(fields) {
+      const out = {};
+      Object.keys(fields || {}).forEach((k) => { out[k] = decodeValue(fields[k]); });
+      return out;
+    }
+
+    let auth = null, db = null, api = null;
+    let docs = [];
+
+    function when(ts) {
+      if (!ts) return 'never';
+      const d = new Date(Number(ts));
+      if (isNaN(d.getTime())) return String(ts);
+      const mins = Math.round((Date.now() - d.getTime()) / 60000);
+      const abs = d.toLocaleString();
+      if (mins < 1) return 'just now';
+      if (mins < 60) return mins + ' min ago';
+      if (mins < 60 * 24) return Math.round(mins / 60) + ' h ago (' + abs + ')';
+      return Math.round(mins / (60 * 24)) + ' d ago (' + abs + ')';
+    }
+
+    function moodCounts(hist) {
+      const c = {};
+      (hist || []).forEach((m) => { const k = (m && m.mood) || 'unknown'; c[k] = (c[k] || 0) + 1; });
+      return c;
+    }
+
+    async function listRanaDocs() {
+      const user = auth.currentUser;
+      const token = await user.getIdToken();
+      const url = 'https://firestore.googleapis.com/v1/projects/' + firebaseConfig.projectId +
+        '/databases/(default)/documents/rana?pageSize=300';
+      const res = await fetch(url, { headers: { Authorization: 'Bearer ' + token } });
+      if (!res.ok) {
+        const body = await res.text();
+        throw new Error('read ' + res.status + ' ' + body.slice(0, 200));
+      }
+      const json = await res.json();
+      return (json.documents || []).map((d) => {
+        const uid = (d.name || '').split('/').pop();
+        return { uid: uid, data: decodeFields(d.fields) };
+      });
+    }
+
+    function renderList() {
+      const el = $('account-list');
+      if (!docs.length) { el.innerHTML = '<p class="text-xs text-[#8a7396] px-2 py-3">No accounts yet. When she opens the app, her account appears here.</p>'; return; }
+      el.innerHTML = docs.map((d, i) => {
+        const st = d.data;
+        const moods = (st.moodHistory || []).length;
+        const name = (st.diaryEntries && st.diaryEntries[0] && st.diaryEntries[0].mood) ? '' : '';
+        return '<button data-i="' + i + '" class="w-full text-left px-3 py-2 rounded-2xl hover:bg-[#faf4fb] transition">' +
+          '<div class="text-xs font-bold">' + esc(d.uid.slice(0, 10)) + '…</div>' +
+          '<div class="text-[10px] text-[#8a7396]">' + esc(when(st._updatedAt)) + ' · ' + moods + ' moods</div>' +
+          '</button>';
+      }).join('');
+      el.querySelectorAll('button[data-i]').forEach((b) => {
+        b.onclick = () => renderDetail(docs[Number(b.dataset.i)]);
+      });
+    }
+
+    function section(title, inner) {
+      return '<div class="mt-5"><h3 class="text-xs font-extrabold text-[#7b3f6b] uppercase tracking-wide mb-2">' + esc(title) + '</h3>' + inner + '</div>';
+    }
+
+    function renderDetail(doc) {
+      const st = doc.data;
+      const hist = st.moodHistory || [];
+      const counts = moodCounts(hist);
+      const missions = st.completedMissions || {};
+      const missionDays = Object.keys(missions).sort().reverse();
+      const missionTotal = missionDays.reduce((n, k) => n + ((missions[k] || []).length), 0);
+      const buddy = st.buddyMessages || [];
+      const diary = st.diaryEntries || [];
+      const worries = st.worries || [];
+
+      const moodRows = hist.slice(0, 14).map((m) =>
+        '<div class="flex items-center justify-between text-xs py-1 border-b border-[#f3e8f7]">' +
+        '<span class="font-bold">' + esc(m.mood || '—') + '</span>' +
+        '<span class="text-[#8a7396]">' + esc((m.dateISO || '') + ' ' + (m.timeStr || '')) + '</span></div>').join('') ||
+        '<p class="text-xs text-[#8a7396]">No moods logged yet.</p>';
+
+      const countChips = Object.keys(counts).sort((a, b) => counts[b] - counts[a]).map((k) =>
+        '<span class="inline-block mr-1.5 mb-1.5 px-2.5 py-1 rounded-full bg-[#faeef6] text-[11px] font-bold text-[#7b3f6b]">' +
+        esc(k) + ' · ' + counts[k] + '</span>').join('') || '<span class="text-xs text-[#8a7396]">—</span>';
+
+      const missionRows = missionDays.slice(0, 10).map((d) =>
+        '<div class="text-xs py-1 border-b border-[#f3e8f7]"><span class="font-bold">' + esc(d) + '</span> · ' +
+        esc((missions[d] || []).join(', ')) + '</div>').join('') ||
+        '<p class="text-xs text-[#8a7396]">No missions completed yet.</p>';
+
+      const buddyRows = buddy.slice(-40).map((m) =>
+        '<div class="mb-2 ' + (m.sender === 'user' ? 'text-right' : '') + '">' +
+        '<div class="inline-block px-3 py-2 rounded-2xl text-xs max-w-[85%] ' +
+        (m.sender === 'user' ? 'bg-pink-500 text-white' : 'bg-[#faf4fb] text-[#3f2b4d]') + '">' +
+        esc(m.text) + (m.isCrisis ? ' <span class="font-bold">⚑</span>' : '') + '</div>' +
+        '<div class="text-[10px] text-[#8a7396] mt-0.5">' + esc(m.sender) + '</div></div>').join('') ||
+        '<p class="text-xs text-[#8a7396]">No buddy chat yet.</p>';
+
+      const diaryRows = diary.slice(0, 20).map((e) =>
+        '<div class="py-2 border-b border-[#f3e8f7]">' +
+        '<div class="text-[10px] text-[#8a7396]">' + esc((e.dateISO || '') + ' ' + (e.timeStr || '')) + ' · ' + esc(e.mood || '') + '</div>' +
+        '<div class="text-xs whitespace-pre-wrap">' + esc(e.text || '') + '</div>' +
+        (e.win ? '<div class="text-[11px] text-[#7b3f6b] mt-1">🌱 ' + esc(e.win) + '</div>' : '') +
+        (e.photo ? '<img src="' + esc(e.photo) + '" class="mt-2 rounded-xl max-h-40" />' : '') +
+        '</div>').join('') || '<p class="text-xs text-[#8a7396]">No diary entries yet.</p>';
+
+      const worryRows = worries.slice(0, 20).map((w) =>
+        '<div class="py-2 border-b border-[#f3e8f7] text-xs">' +
+        '<div>' + esc(w.textEn || w.textAr || '') + '</div>' +
+        '<div class="text-[10px] text-[#8a7396]">' + esc((w.category || '') + ' · ' + (w.createdAt || '')) + '</div></div>').join('') ||
+        '<p class="text-xs text-[#8a7396]">No worries parked.</p>';
+
+      $('detail').innerHTML =
+        '<div class="flex items-start justify-between gap-3">' +
+        '<div><h2 class="text-base font-extrabold text-[#7b3f6b]">' + esc(doc.uid) + '</h2>' +
+        '<p class="text-[11px] text-[#8a7396]">Last active ' + esc(when(st._updatedAt)) + ' · language ' + esc(st.lang || '—') + '</p></div>' +
+        '<div class="text-right text-[11px] text-[#8a7396]">' + (st.lastMood ? 'Last mood <span class="font-bold text-[#7b3f6b]">' + esc(st.lastMood) + '</span>' : '') + '</div>' +
+        '</div>' +
+        section('Mood over time', '<div class="mb-2">' + countChips + '</div>' + moodRows) +
+        section('Missions completed (' + missionTotal + ')', missionRows) +
+        section('Buddy chat', '<div class="max-h-72 overflow-y-auto pr-1">' + buddyRows + '</div>') +
+        section('Diary', diaryRows) +
+        section('Worries parked', worryRows);
+    }
+
+    function showLogin(msg) {
+      $('app').classList.add('hidden');
+      $('login-screen').classList.remove('hidden');
+      const m = $('login-msg');
+      if (msg) { m.textContent = msg; m.classList.remove('hidden'); }
+      else { m.classList.add('hidden'); }
+    }
+
+    async function loadAndRender() {
+      $('who').textContent = auth.currentUser.email || auth.currentUser.uid;
+      try {
+        docs = await listRanaDocs();
+        docs.sort((a, b) => (Number(b.data._updatedAt) || 0) - (Number(a.data._updatedAt) || 0));
+        renderList();
+        if (docs.length) renderDetail(docs[0]);
+      } catch (err) {
+        $('detail').innerHTML = '<p class="text-xs text-rose-500">Could not read the accounts: ' + esc(err.message) + '</p>';
+      }
+    }
+
+    (async () => {
+      const [appMod, authMod, fsMod] = await Promise.all([
+        import(SDK_BASE + 'firebase-app.js'),
+        import(SDK_BASE + 'firebase-auth.js'),
+        import(SDK_BASE + 'firebase-firestore-lite.js')
+      ]);
+      const app = appMod.initializeApp(firebaseConfig);
+      auth = authMod.getAuth(app);
+      db = fsMod.getFirestore(app);
+      api = Object.assign({}, authMod, fsMod);
+
+      $('login-form').onsubmit = async (e) => {
+        e.preventDefault();
+        const btn = $('login-btn');
+        btn.disabled = true;
+        btn.textContent = 'Signing in…';
+        try {
+          await authMod.signInWithEmailAndPassword(auth, $('email').value.trim(), $('password').value);
+        } catch (err) {
+          const code = (err && err.code) || '';
+          const msg = code === 'auth/invalid-credential' || code === 'auth/wrong-password' || code === 'auth/user-not-found'
+            ? 'Wrong email or password.' : (code === 'auth/too-many-requests' ? 'Too many attempts. Wait a minute.' : (err.message || 'Sign-in failed.'));
+          showLogin(msg);
+        } finally {
+          btn.disabled = false;
+          btn.textContent = 'Sign in';
+        }
+      };
+
+      $('signout-btn').onclick = async () => { await authMod.signOut(auth); showLogin(''); };
+      $('refresh-btn').onclick = () => loadAndRender();
+
+      authMod.onAuthStateChanged(auth, async (user) => {
+        if (!user) { showLogin(''); return; }
+        if (user.uid !== ADMIN_UID) {
+          await authMod.signOut(auth);
+          showLogin('This account is not allowed to view this page.');
+          return;
+        }
+        $('login-screen').classList.add('hidden');
+        $('app').classList.remove('hidden');
+        await loadAndRender();
+      });
+    })();
+  </script>
+</body>
+</html>
