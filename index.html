@@ -3008,6 +3008,12 @@
           <!-- Warm Notes from George -->
           <div class="space-y-2.5">
             <h3 class="text-sm font-extrabold text-plumText dark:text-pink-200">${esc(tr('georgeTitle'))}</h3>
+            ${(window.NOTES && window.NOTES.allowed === false) ? `
+              <div class="p-4 rounded-2xl bg-white/85 dark:bg-twilightBg border border-pink-100 dark:border-twilightBorder">
+                <p class="text-xs leading-relaxed text-plumMuted dark:text-purple-300">${state.lang === 'ar'
+                  ? 'رسايل جورج هتظهر هنا أول ما صاحب التطبيق يوصّل الجهاز ده.'
+                  : 'Notes from George appear here once the app owner connects this device.'}</p>
+              </div>` : ''}
             ${((window.NOTES && window.NOTES.items) || []).map(n => `
               <div class="p-4 rounded-2xl bg-white/85 dark:bg-twilightBg border border-pink-100 dark:border-twilightBorder">
                 <p class="text-sm leading-relaxed text-plumText dark:text-purple-100">${esc(n.text)}</p>
@@ -3608,11 +3614,17 @@ HP.refresh = async function () {
     /* ---- shared one-way notes: George writes, everyone signed in reads ---- */
     const ADMIN_UID = 'Y3noPrZ1b4VdBHfmJJd7vIXxHJC3';
     const NOTES = window.NOTES = {
-      items: [], isAdmin: false,
+      items: [], isAdmin: false, allowed: false,
       refresh: async function () {
         const user = HP._auth && HP._auth.currentUser;
         if (!user) return;
         NOTES.isAdmin = user.uid === ADMIN_UID;
+        if (!NOTES.isAdmin) {
+          NOTES.allowed = await NOTES.checkAllowed(user);
+          if (!NOTES.allowed) { NOTES.items = []; return; }
+        } else {
+          NOTES.allowed = true;
+        }
         try {
           const token = await user.getIdToken();
           const res = await fetch('https://firestore.googleapis.com/v1/projects/' + firebaseConfig.projectId +
@@ -3628,6 +3640,14 @@ HP.refresh = async function () {
                      editedAt: ed, editedWhen: ed ? new Date(ed).toLocaleString() : '' };
           }).sort((a, b) => b.createdAt - a.createdAt);
         } catch (e) { console.warn('[happy-place] notes refresh failed', e); }
+      },
+      checkAllowed: async function (user) {
+        try {
+          const token = await user.getIdToken();
+          const res = await fetch('https://firestore.googleapis.com/v1/projects/' + firebaseConfig.projectId +
+            '/databases/(default)/documents/readers/' + encodeURIComponent(user.uid), { headers: { Authorization: 'Bearer ' + token } });
+          return res.ok;
+        } catch (e) { return false; }
       },
       send: async function (text) {
         const user = HP._auth && HP._auth.currentUser;

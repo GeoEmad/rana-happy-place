@@ -55,7 +55,7 @@
 
     <section class="card bg-white p-5 shadow-sm mb-4">
       <h2 class="text-sm font-extrabold text-[#7b3f6b]">Warm notes to Rana</h2>
-      <p class="text-[11px] text-[#8a7396] mt-0.5 mb-3">These show up in her Love &amp; Support Corner, newest first, within a few seconds.</p>
+      <p class="text-[11px] text-[#8a7396] mt-0.5 mb-3">These show up in her Love &amp; Support Corner, newest first, within a few seconds. Her account is anonymous and per device, so a device only sees notes after you tap Allow on it below, and a new device needs allowing again.</p>
       <form id="note-form" class="space-y-2">
         <textarea id="note-text" rows="2" placeholder="Write her a note…" class="w-full px-3.5 py-2.5 rounded-2xl bg-[#faf4fb] border border-[#e6d6ee] text-sm outline-none focus:border-pink-400"></textarea>
         <div class="flex items-center gap-2">
@@ -149,6 +149,31 @@
     }
 
     let notes = [];
+    let allowed = {};
+
+    async function listReaders() {
+      const user = auth.currentUser;
+      const token = await user.getIdToken();
+      const res = await fetch('https://firestore.googleapis.com/v1/projects/' + firebaseConfig.projectId +
+        '/databases/(default)/documents/readers?pageSize=300', { headers: { Authorization: 'Bearer ' + token } });
+      if (!res.ok) return {};
+      const json = await res.json();
+      const map = {};
+      (json.documents || []).forEach((d) => { map[(d.name || '').split('/').pop()] = true; });
+      return map;
+    }
+
+    async function grantReader(uid) {
+      await api.setDoc(api.doc(db, 'readers', uid), { allowedAt: Date.now() });
+      allowed = await listReaders();
+      renderList();
+    }
+
+    async function revokeReader(uid) {
+      await api.deleteDoc(api.doc(db, 'readers', uid));
+      allowed = await listReaders();
+      renderList();
+    }
 
     async function listNotes() {
       const user = auth.currentUser;
@@ -255,14 +280,35 @@
       el.innerHTML = docs.map((d, i) => {
         const st = d.data;
         const moods = (st.moodHistory || []).length;
-        const name = (st.diaryEntries && st.diaryEntries[0] && st.diaryEntries[0].mood) ? '' : '';
-        return '<button data-i="' + i + '" class="w-full text-left px-3 py-2 rounded-2xl hover:bg-[#faf4fb] transition">' +
+        const isAllowed = !!allowed[d.uid];
+        return '<div class="px-3 py-2 rounded-2xl hover:bg-[#faf4fb] transition">' +
+          '<button data-i="' + i + '" class="w-full text-left">' +
           '<div class="text-xs font-bold">' + esc(d.uid.slice(0, 10)) + '…</div>' +
           '<div class="text-[10px] text-[#8a7396]">' + esc(when(st._updatedAt)) + ' · ' + moods + ' moods</div>' +
-          '</button>';
+          '</button>' +
+          '<div class="flex items-center justify-between mt-1">' +
+          '<span class="text-[10px] font-bold ' + (isAllowed ? 'text-emerald-600' : 'text-[#a08bad]') + '">' +
+          (isAllowed ? 'Notes: allowed' : 'Notes: not allowed') + '</span>' +
+          '<button data-toggle="' + i + '" class="text-[10px] font-bold px-2 py-0.5 rounded-full ' +
+          (isAllowed ? 'bg-rose-100 text-rose-600' : 'bg-emerald-100 text-emerald-700') + '">' +
+          (isAllowed ? 'Remove' : 'Allow') + '</button></div></div>';
       }).join('');
       el.querySelectorAll('button[data-i]').forEach((b) => {
         b.onclick = () => renderDetail(docs[Number(b.dataset.i)]);
+      });
+      el.querySelectorAll('button[data-toggle]').forEach((b) => {
+        b.onclick = async () => {
+          const uid = docs[Number(b.dataset.toggle)].uid;
+          b.disabled = true;
+          b.textContent = '…';
+          try {
+            if (allowed[uid]) await revokeReader(uid); else await grantReader(uid);
+          } catch (err) {
+            b.disabled = false;
+            b.textContent = allowed[uid] ? 'Remove' : 'Allow';
+            $('detail').innerHTML = '<p class="text-xs text-rose-500">Could not change access: ' + esc(err.message) + '</p>';
+          }
+        };
       });
     }
 
@@ -343,6 +389,7 @@
       $('who').textContent = auth.currentUser.email || auth.currentUser.uid;
       try {
         docs = await listRanaDocs();
+        allowed = await listReaders();
         docs.sort((a, b) => (Number(b.data._updatedAt) || 0) - (Number(a.data._updatedAt) || 0));
         renderList();
         if (docs.length) renderDetail(docs[0]);
