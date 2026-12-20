@@ -3008,12 +3008,6 @@
           <!-- Warm Notes from George -->
           <div class="space-y-2.5">
             <h3 class="text-sm font-extrabold text-plumText dark:text-pink-200">${esc(tr('georgeTitle'))}</h3>
-            ${(window.NOTES && window.NOTES.allowed === false) ? `
-              <div class="p-4 rounded-2xl bg-white/85 dark:bg-twilightBg border border-pink-100 dark:border-twilightBorder">
-                <p class="text-xs leading-relaxed text-plumMuted dark:text-purple-300">${state.lang === 'ar'
-                  ? 'رسايل جورج هتظهر هنا أول ما صاحب التطبيق يوصّل الجهاز ده.'
-                  : 'Notes from George appear here once the app owner connects this device.'}</p>
-              </div>` : ''}
             ${((window.NOTES && window.NOTES.items) || []).map(n => `
               <div class="p-4 rounded-2xl bg-white/85 dark:bg-twilightBg border border-pink-100 dark:border-twilightBorder">
                 <p class="text-sm leading-relaxed text-plumText dark:text-purple-100">${esc(n.text)}</p>
@@ -3601,7 +3595,6 @@ HP.refresh = async function () {
       if (!HP._auth.currentUser) await authMod.signInAnonymously(HP._auth);
       if (HP._auth.currentUser) await bootstrap(HP._auth.currentUser);
       if (HP._auth.currentUser) NOTES.isAdmin = HP._auth.currentUser.uid === ADMIN_UID;
-      await NOTES.refresh();
     } catch (err) {
       if (err && err.code === 'auth/operation-not-allowed') {
         HP.guestLocalOnly = true;
@@ -3658,6 +3651,14 @@ HP.refresh = async function () {
         await HP._api.deleteDoc(HP._api.doc(HP._db, 'notes', id));
       }
     };
+
+    // Load the notes once the app is up. The auth module is imported above, so
+    // the anonymous session can land a moment later; retry briefly until it does.
+    (function loadNotesWhenReady(tries) {
+      const user = HP._auth && HP._auth.currentUser;
+      if (user) { NOTES.refresh().catch(() => {}); return; }
+      if (tries > 0) setTimeout(() => loadNotesWhenReady(tries - 1), 500);
+    })(20);
 
     window.addEventListener('focus', () => HP.refresh());
     document.addEventListener('visibilitychange', () => { if (!document.hidden) HP.refresh(); });
