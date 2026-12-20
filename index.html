@@ -3619,12 +3619,9 @@ HP.refresh = async function () {
         const user = HP._auth && HP._auth.currentUser;
         if (!user) return;
         NOTES.isAdmin = user.uid === ADMIN_UID;
-        if (!NOTES.isAdmin) {
-          NOTES.allowed = await NOTES.checkAllowed(user);
-          if (!NOTES.allowed) { NOTES.items = []; return; }
-        } else {
-          NOTES.allowed = true;
-        }
+        // Reading is open to everyone who opens the app, matching the live server rules.
+        // checkAllowed() and the readers collection stay in the code but no longer gate reads.
+        NOTES.allowed = true;
         try {
           const token = await user.getIdToken();
           const res = await fetch('https://firestore.googleapis.com/v1/projects/' + firebaseConfig.projectId +
